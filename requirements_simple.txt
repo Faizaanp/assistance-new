@@ -1,0 +1,47 @@
+# Core Dependencies (simplified for quick install)
+numpy>=1.24.0
+opencv-python>=4.8.0
+Pillow>=10.0.0
+
+# Audio Processing
+pyaudio>=0.2.14
+sounddevice>=0.4.6
+
+# Speech Recognition (Hybrid)
+SpeechRecognition>=3.10.0
+vosk>=0.3.45
+
+# Text-to-Speech (Hybrid)
+gTTS>=2.4.0
+pyttsx3>=2.90
+pygame>=2.5.0
+
+# Object Detection (Hybrid)
+ultralytics>=8.0.0
+
+# OCR (Hybrid)
+pytesseract>=0.3.10
+
+# NLP (Hybrid)
+spacy>=3.7.0
+
+# Translation (Hybrid)
+deep-translator>=1.11.0
+
+# API Clients
+requests>=2.31.0
+
+# Utilities
+python-dotenv>=1.0.0
+pyyaml>=6.0.0
+python-dateutil>=2.8.0
+pytz>=2023.3
+
+# IP Webcam Integration
+flask>=3.0.0
+
+# Performance & Monitoring
+psutil>=5.9.0
+
+# Testing
+pytest>=7.4.0

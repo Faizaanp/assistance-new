@@ -1,0 +1,135 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# Virtual Environment
+venv/
+ENV/
+env/
+env.bak/
+venv.bak/
+
+# IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Data & Cache
+data/
+cache/
+logs/
+*.log
+
+# Models (large files - download separately)
+models/
+*.pt
+*.onnx
+*.bin
+*.h5
+*.pb
+
+# Database files
+*.db
+*.sqlite
+*.sqlite3
+
+# Test files (ignore all test files and folders)
+test_*.py
+*_test.py
+test/
+tests/
+**/test_*.py
+**/*_test.py
+
+# Documentation (ignore all except README.md)
+docs/
+FIXES_*.md
+BUILD_*.md
+DEBUG_*.md
+SESSION_*.md
+IMPLEMENTATION_*.md
+OPTIMIZATION_*.md
+PERFORMANCE_*.md
+QUICK_*.md
+SYSTEM_*.md
+TTS_*.md
+UX_*.md
+FUNDAMENTAL_*.md
+MAJOR_*.md
+FINAL_*.md
+REMINDER_*.md
+ACCURACY_*.md
+DETECTION_*.md
+DEPTH_*.md
+IP_*.md
+DATABASE_*.md
+RECURRING_*.md
+SPOKEN_*.md
+*_COMPLETE.md
+*_SUMMARY.md
+*_GUIDE.md
+*_EXPLAINED.md
+*_IMPROVEMENTS.md
+*_APPLIED.md
+*_BOOST*.md
+*_STATUS.md
+*_REFERENCE.md
+projectreport*.txt
+report/
+
+# Keep README files
+!README.md
+!**/README.md
+
+# Config (keep template, ignore actual config)
+config/*.yaml
+!config/config.template.yaml
+
+# API Keys
+.env
+.env.local
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Audio/Video temp files
+*.mp3
+*.wav
+*.mp4
+*.avi
+*.mov
+temp_*
+
+# Jupyter Notebooks
+.ipynb_checkpoints/
+*.ipynb
+
+# Project specific
+yolov8*.pt
+*.tmp
+*.temp
+*.bak
+

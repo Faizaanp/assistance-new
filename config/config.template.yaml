@@ -1,0 +1,257 @@
+# Configuration template for Blind Assistant
+# Copy this to config.yaml and customize
+
+# System Settings
+system:
+  max_ram_mb: 3000  # Maximum RAM usage (for Pi 4 with 4GB)
+  enable_gpu: false  # Set true if CUDA available
+  log_level: INFO  # DEBUG, INFO, WARNING, ERROR
+  privacy_mode: true  # Minimize cloud data retention
+
+# Language Settings
+language:
+  primary: en  # en, hi
+  secondary: hi  # Fallback language
+  auto_detect: true  # Auto-detect language from speech
+  translation_enabled: true
+
+# IP Webcam Settings
+ipcam:
+  enabled: true
+  video_url: "http://192.168.1.100:8080/video"
+  audio_url: "http://192.168.1.100:8080/audio.wav"
+  resolution: [640, 480]  # Width, Height
+  fps: 10  # Frames per second
+  stereo_enabled: false  # Enable for dual camera navigation
+  stereo_baseline_cm: 6.5  # Distance between cameras (for depth)
+
+# Speech-to-Text (Hybrid)
+stt:
+  mode: hybrid  # hybrid, online, offline
+  primary: google  # google, whisper, vosk
+  fallback: vosk  # vosk for offline
+  language: hi-IN  # hi-IN, en-IN, en-US
+  energy_threshold: 300
+  pause_threshold: 0.8
+  phrase_time_limit: 5.0
+  
+  # Online STT settings
+  google:
+    enabled: true
+    timeout: 5.0
+  
+  whisper:
+    enabled: false  # Set true to use Hugging Face Whisper
+    model: openai/whisper-small  # small, medium, large
+    use_hf_inference: true  # Use free Hugging Face API
+  
+  # Offline fallback
+  vosk:
+    model_path: models/vosk-model-small-en-us-0.15
+    lazy_load: true  # Only load when offline
+
+# Text-to-Speech (Hybrid)
+tts:
+  mode: hybrid  # hybrid, online, offline
+  primary: gtts  # gtts, coqui, pyttsx3
+  fallback: pyttsx3  # pyttsx3 for offline
+  language: en  # en, hi
+  rate: 170  # Words per minute
+  volume: 1.0  # 0.0 to 1.0
+  cache_enabled: true  # Cache generated audio
+  cache_max_size_mb: 100
+  
+  # gTTS settings
+  gtts:
+    enabled: true
+    slow: false
+    tld: com  # com, co.in, co.uk
+  
+  # Coqui TTS (optional)
+  coqui:
+    enabled: false
+    model: tts_models/en/ljspeech/tacotron2-DDC
+  
+  # Offline fallback
+  pyttsx3:
+    voice_index: 0  # System voice to use
+
+# Object Detection (Hybrid)
+object_detection:
+  mode: hybrid  # hybrid, local, cloud
+  local_enabled: true
+  cloud_enabled: true
+  
+  # Local YOLO
+  local:
+    model: yolov8n.pt  # yolov8n, yolov8s
+    confidence: 0.4
+    iou: 0.7
+    imgsz: 320  # Image size for inference
+    max_det: 100
+    fps: 10  # Process 10 frames/sec locally
+  
+  # Cloud API
+  cloud:
+    provider: roboflow  # roboflow, huggingface
+    fps: 1  # Send 1 frame/sec to cloud
+    confidence: 0.5
+    
+    roboflow:
+      enabled: false  # Set true if you have API key
+      workspace: ""
+      project: coco-dataset
+      version: 1
+    
+    huggingface:
+      enabled: false
+      model: facebook/detr-resnet-50
+  
+  # Important objects to prioritize
+  important_objects:
+    - person
+    - car
+    - chair
+    - door
+    - stairs
+    - keys
+    - phone
+    - wallet
+    - bottle
+    - cup
+  
+  # Danger objects for alerts
+  danger_objects:
+    - car
+    - truck
+    - bus
+    - motorcycle
+    - bicycle
+    - traffic light
+    - stop sign
+    - fire hydrant
+
+# OCR (Hybrid)
+ocr:
+  mode: hybrid  # hybrid, local, cloud
+  auto_ocr_enabled: true  # Auto-OCR on text objects
+  
+  # Local OCR
+  local:
+    primary: paddleocr  # paddleocr, tesseract
+    paddleocr:
+      lang: en  # en, hi, multilingual
+      use_angle_cls: true
+      use_gpu: false
+    tesseract:
+      lang: eng+hin
+      config: --psm 6
+  
+  # Cloud OCR (for "read it" command)
+  cloud:
+    provider: ocr_space  # ocr_space
+    enabled: false  # Enable when API key provided
+    language: eng
+  
+  # Text objects to auto-OCR
+  text_objects:
+    - book
+    - newspaper
+    - sign
+    - laptop
+    - tv
+    - monitor
+    - cell phone
+
+# NLP (Hybrid)
+nlp:
+  mode: hybrid  # hybrid, local, cloud
+  
+  # Local NLP
+  local:
+    model: en_core_web_sm  # spaCy model
+    intent_confidence: 0.6
+  
+  # Cloud boost (optional)
+  cloud:
+    enabled: false
+    zero_shot_model: facebook/bart-large-mnli
+    use_hf_inference: true
+
+# Translation (Hybrid)
+translation:
+  mode: hybrid  # hybrid, online, offline
+  source_lang: hi
+  target_lang: en
+  
+  # Online translation
+  online:
+    primary: google  # google, libretranslate
+    google:
+      enabled: true
+    libretranslate:
+      enabled: false
+      url: https://libretranslate.com
+  
+  # Offline fallback
+  offline:
+    enabled: false
+    model: argostranslate
+
+# Memory System
+memory:
+  enabled: true
+  persistence: true
+  db_path: data/memory.db
+  timeline_seconds: 3600  # 1 hour
+  max_entries: 10000
+
+# Reminder System
+reminders:
+  enabled: true
+  persistence: true
+  db_path: data/reminders.db
+  escalation_enabled: true
+  max_repeats: 3
+  repeat_interval_sec: 300  # 5 minutes
+
+# Navigation (Experimental)
+navigation:
+  enabled: false  # Enable when dual camera setup ready
+  stereo_depth: true
+  obstacle_distance_threshold_m: 1.0  # Alert when obstacle < 1m
+  guidance_enabled: false  # "Guide me forward" feature
+  
+  # Distance estimation
+  depth:
+    method: stereo  # stereo, monocular
+    camera_baseline_m: 0.065  # 6.5cm between cameras
+    focal_length_px: 500  # Camera focal length
+
+# Voice Commands
+voice_commands:
+  wake_word_enabled: false  # No wake word, always listening
+  command_timeout: 10.0  # Seconds
+  
+  # Command categories
+  categories:
+    - detection  # "What's in front of me?"
+    - memory  # "Where are my keys?"
+    - reminder  # "Remind me to..."
+    - ocr  # "Read it"
+    - navigation  # "Guide me forward"
+    - system  # "Exit", "Mute"
+
+# Privacy Settings
+privacy:
+  cloud_data_retention: false  # Don't store data on cloud
+  local_logs_only: true
+  anonymize_logs: true
+  cache_cleanup_days: 7
+
+# Performance
+performance:
+  async_enabled: true
+  max_threads: 4
+  frame_buffer_size: 10
+  audio_buffer_size: 4096
