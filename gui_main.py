@@ -417,20 +417,26 @@ class VoiceGUI:
                     
                     if text:
                         # Schedule GUI updates in main thread
-                        def process_in_main_thread():
+                        def update_gui_start():
                             self.status_label.config(text="● Processing...", fg='#4FC3F7')
                             self.listen_btn.config(text="⚙️ Processing...", bg='#2196F3')
-                            
                             self._add_message(f"👤 YOU: {text}", 'user')
                             logger.info(f"Recognized (vosk-stream): {text}")
-                            
-                            # Process command
-                            self._process_voice_command(text)
-                            
-                            self.status_label.config(text="● Listening...", fg='#90EE90')
-                            self.listen_btn.config(text="🎤 LISTENING", bg='#4CAF50')
                         
-                        self.root.after(0, process_in_main_thread)
+                        def process_in_background():
+                            # Process command in background thread (non-blocking)
+                            try:
+                                self._process_voice_command(text)
+                            finally:
+                                # Restore listening status
+                                def update_gui_done():
+                                    self.status_label.config(text="● Listening...", fg='#90EE90')
+                                    self.listen_btn.config(text="🎤 LISTENING", bg='#4CAF50')
+                                self.root.after(0, update_gui_done)
+                        
+                        # Update GUI in main thread, then process in background
+                        self.root.after(0, update_gui_start)
+                        threading.Thread(target=process_in_background, daemon=True).start()
                 else:
                     # Partial result - show in status
                     partial_text = result.text.strip()
@@ -816,12 +822,20 @@ class VoiceGUI:
         self._add_message(f"🔇 Audio {status}", 'system')
     
     def _add_message(self, text, tag='system'):
-        """Add message to conversation"""
-        # Safety check: conversation widget might not be initialized yet
-        if self.conversation is None:
-            return
-        self.conversation.insert(tk.END, text + '\n', tag)
-        self.conversation.see(tk.END)
+        """Add message to conversation (thread-safe)"""
+        def update_gui():
+            # Safety check: conversation widget might not be initialized yet
+            if self.conversation is None:
+                return
+            self.conversation.insert(tk.END, text + '\n', tag)
+            self.conversation.see(tk.END)
+        
+        # Check if we're in the main thread
+        if threading.current_thread() is threading.main_thread():
+            update_gui()
+        else:
+            # Schedule in main thread
+            self.root.after(0, update_gui)
     
     def _update_status(self):
         """Update status, time, and reminder display"""
