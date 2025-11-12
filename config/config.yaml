@@ -20,7 +20,7 @@ stt:
   
   # Vosk-specific settings for better accuracy
   vosk:
-    model_path: \models\vosk-model-small-en-us-0.15
+    model_path: models\vosk-model-en-us-0.22  # Small model (50MB) - good balance
     lazy_load: false  # Load immediately for faster first use
     sample_rate: 16000
     # Consider upgrading to larger model for better accuracy:
@@ -62,6 +62,11 @@ detection:
   agnostic_nms: true  # Enable for faster NMS
   augment: false  # No test-time augmentation for speed
   proximity_threshold: 0.25  # Object must occupy 25% of frame height to be announced
+  
+  # Distance thresholds (in meters)
+  warning_distance: 1.5  # Objects closer than this trigger "too close" warnings
+  announce_distance: 2.0  # Only announce objects farther than this (normal detection)
+  
   danger_objects:
     - car
     - truck

@@ -103,8 +103,8 @@ report/
 !**/README.md
 
 # Config (keep template, ignore actual config)
-
-
+config/*.yaml
+!config/config.template.yaml
 
 # API Keys
 .env

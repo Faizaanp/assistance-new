@@ -133,68 +133,121 @@ class VoskStreamingSTT:
         return (in_data, pyaudio.paContinue)
     
     def _ipcam_audio_thread(self):
-        """Thread to stream audio from IP webcam"""
+        """Thread to stream audio from IP webcam - continuous streaming without cuts"""
         self.logger.info(f"Starting IP webcam audio stream: {self.ipcam_audio_url}")
         
-        try:
-            # Open streaming connection
-            response = requests.get(self.ipcam_audio_url, stream=True, timeout=10)
-            
-            if response.status_code != 200:
-                self.logger.error(f"Failed to get IP webcam audio: HTTP {response.status_code}")
-                return
-            
-            # Read WAV header (44 bytes)
-            header = response.raw.read(44)
-            if len(header) < 44:
-                self.logger.error("Failed to read WAV header from IP webcam")
-                return
-            
-            # Parse WAV header
-            try:
-                channels = struct.unpack('<H', header[22:24])[0]
-                ipcam_sample_rate = struct.unpack('<I', header[24:28])[0]
-                bits_per_sample = struct.unpack('<H', header[34:36])[0]
-                sample_width = bits_per_sample // 8
-                
-                self.logger.info(f"IP webcam audio: {ipcam_sample_rate}Hz, {channels}ch, {bits_per_sample}bit")
-            except:
-                self.logger.error("Failed to parse WAV header")
-                return
-            
-            # Calculate chunk size for IP webcam
-            bytes_per_frame = sample_width * channels
-            # We want chunks matching our chunk_duration
-            ipcam_chunk_size = int(ipcam_sample_rate * self.chunk_duration) * bytes_per_frame
-            
-            # Stream audio chunks
-            while self.is_running:
-                chunk = response.raw.read(ipcam_chunk_size)
-                if not chunk:
-                    self.logger.warning("IP webcam audio stream ended")
-                    break
-                
-                # Convert to int16 if needed and resample to 16kHz if necessary
-                if ipcam_sample_rate != self.sample_rate:
-                    # Simple resampling: convert to numpy, resample, convert back
-                    audio_data = np.frombuffer(chunk, dtype=np.int16)
-                    
-                    # Resample using simple linear interpolation
-                    num_samples = len(audio_data)
-                    target_samples = int(num_samples * self.sample_rate / ipcam_sample_rate)
-                    indices = np.linspace(0, num_samples - 1, target_samples)
-                    resampled = np.interp(indices, np.arange(num_samples), audio_data).astype(np.int16)
-                    chunk = resampled.tobytes()
-                
-                # Put in audio queue
-                self.audio_queue.put(chunk)
+        retry_count = 0
+        max_retries = 3
         
-        except Exception as e:
-            self.logger.error(f"IP webcam audio thread error: {e}")
-            import traceback
-            traceback.print_exc()
-        finally:
-            self.logger.info("IP webcam audio thread stopped")
+        while self.is_running and retry_count < max_retries:
+            try:
+                # Open persistent streaming connection (key: stream=True keeps connection alive)
+                self.logger.info("Opening persistent audio stream connection...")
+                response = requests.get(self.ipcam_audio_url, stream=True, timeout=10)
+                
+                if response.status_code != 200:
+                    self.logger.error(f"Failed to get IP webcam audio: HTTP {response.status_code}")
+                    retry_count += 1
+                    time.sleep(2)
+                    continue
+                
+                # Read WAV header (44 bytes) - only once at start
+                self.logger.info("Reading WAV header...")
+                header = response.raw.read(44)
+                if len(header) < 44:
+                    self.logger.error("Failed to read WAV header from IP webcam")
+                    retry_count += 1
+                    time.sleep(2)
+                    continue
+                
+                # Parse WAV header
+                try:
+                    channels = struct.unpack('<H', header[22:24])[0]
+                    ipcam_sample_rate = struct.unpack('<I', header[24:28])[0]
+                    bits_per_sample = struct.unpack('<H', header[34:36])[0]
+                    sample_width = bits_per_sample // 8
+                    
+                    self.logger.info(f"IP webcam audio: {ipcam_sample_rate}Hz, {channels}ch, {bits_per_sample}bit")
+                except Exception as e:
+                    self.logger.error(f"Failed to parse WAV header: {e}")
+                    retry_count += 1
+                    time.sleep(2)
+                    continue
+                
+                # Calculate chunk size for smooth streaming
+                # Use smaller chunks (~0.3s) to reduce latency and prevent cuts
+                bytes_per_frame = sample_width * channels
+                frames_per_chunk = int(ipcam_sample_rate * self.chunk_duration)
+                ipcam_chunk_size = frames_per_chunk * bytes_per_frame
+                
+                self.logger.info(f"Streaming audio in {ipcam_chunk_size} byte chunks ({self.chunk_duration}s each)")
+                
+                # Reset retry counter on successful connection
+                retry_count = 0
+                chunk_count = 0
+                
+                # Stream audio chunks continuously from persistent connection
+                while self.is_running:
+                    # Read chunk from stream (this blocks until data available)
+                    chunk = response.raw.read(ipcam_chunk_size)
+                    
+                    if not chunk:
+                        self.logger.warning("IP webcam audio stream ended, reconnecting...")
+                        break  # Break inner loop to reconnect
+                    
+                    chunk_count += 1
+                    
+                    # Convert to numpy array for processing
+                    try:
+                        audio_data = np.frombuffer(chunk, dtype=np.int16)
+                        
+                        # Convert stereo to mono if needed
+                        if channels > 1:
+                            audio_data = audio_data.reshape(-1, channels)
+                            audio_data = np.mean(audio_data, axis=1).astype(np.int16)
+                        
+                        # Resample to 16kHz if necessary
+                        if ipcam_sample_rate != self.sample_rate:
+                            num_samples = len(audio_data)
+                            target_samples = int(num_samples * self.sample_rate / ipcam_sample_rate)
+                            
+                            if target_samples > 0:
+                                indices = np.linspace(0, num_samples - 1, target_samples)
+                                audio_data = np.interp(indices, np.arange(num_samples), audio_data).astype(np.int16)
+                        
+                        # Convert back to bytes
+                        chunk = audio_data.tobytes()
+                        
+                        # Put in audio queue (non-blocking to prevent queue backup)
+                        try:
+                            self.audio_queue.put_nowait(chunk)
+                        except queue.Full:
+                            # Queue full, drop oldest and add new
+                            try:
+                                self.audio_queue.get_nowait()
+                                self.audio_queue.put_nowait(chunk)
+                            except:
+                                pass
+                        
+                        # Log progress periodically
+                        if chunk_count % 100 == 0:
+                            self.logger.debug(f"Streamed {chunk_count} audio chunks")
+                            
+                    except Exception as e:
+                        self.logger.debug(f"Error processing audio chunk {chunk_count}: {e}")
+                        continue
+                
+            except Exception as e:
+                self.logger.error(f"IP webcam audio thread error: {e}")
+                retry_count += 1
+                if retry_count < max_retries:
+                    self.logger.info(f"Retrying connection in 2 seconds... (attempt {retry_count}/{max_retries})")
+                    time.sleep(2)
+                else:
+                    self.logger.error("Max retries reached, giving up")
+                    break
+        
+        self.logger.info("IP webcam audio thread stopped")
     
     def start_continuous(self, callback: Callable[[SpeechResult], None], 
                         use_microphone: bool = True,

@@ -1,6 +1,6 @@
 """
-Download Vosk Medium Model (329MB)
-Better balance between accuracy and size
+Download Vosk Medium Model (1.8GB)
+Better accuracy - vosk-model-en-us-0.22
 """
 
 import os
@@ -10,35 +10,35 @@ import zipfile
 from pathlib import Path
 
 def download_vosk_medium():
-    """Download Vosk medium model (329MB) - good balance"""
+    """Download Vosk 0.22 model (1.8GB) - much better accuracy"""
     print("\n" + "="*70)
-    print("DOWNLOADING VOSK MEDIUM MODEL")
+    print("DOWNLOADING VOSK MODEL 0.22 (RECOMMENDED)")
     print("="*70)
     
-    print("\nModel: vosk-model-en-us-0.42-gigaspeech")
-    print("Size: 329MB (compressed)")
-    print("Accuracy: Much better than small (40MB)")
-    print("RAM: ~500MB in memory")
+    print("\nModel: vosk-model-en-us-0.22")
+    print("Size: 1.8GB (compressed)")
+    print("Accuracy: BEST for English US")
+    print("RAM: ~1.5GB in memory")
     
     print("\nBenefits:")
-    print("  ✓ 5-10x better accuracy than small model")
+    print("  ✓ Much better accuracy than small/gigaspeech")
     print("  ✓ Better handling of accents and background noise")
-    print("  ✓ More vocabulary coverage")
-    print("  ✓ Good balance between size and accuracy")
+    print("  ✓ Extensive vocabulary coverage")
+    print("  ✓ Best for voice commands")
     
-    print("\nComparison:")
-    print("  Small:  40MB   - Basic accuracy")
-    print("  Medium: 329MB  - Good accuracy ⭐ (Recommended)")
-    print("  Large:  1.8GB  - Best accuracy (if you have RAM)")
+    print("\nScores:")
+    print("  LibriSpeech: 5.69")
+    print("  Tedlium:     6.05")
+    print("  Callcenter:  29.78")
     
-    response = input("\nDownload Vosk medium model? (y/n): ").lower().strip()
+    response = input("\nDownload Vosk 0.22 model? (y/n): ").lower().strip()
     if response != 'y':
         print("Cancelled.")
         return False
     
     # Download URL
-    url = "https://alphacephei.com/vosk/models/vosk-model-en-us-0.42-gigaspeech.zip"
-    zip_path = "models/vosk-model-en-us-0.42-gigaspeech.zip"
+    url = "https://alphacephei.com/vosk/models/vosk-model-en-us-0.22.zip"
+    zip_path = "models/vosk-model-en-us-0.22.zip"
     extract_path = "models/"
     
     # Create directory
@@ -87,9 +87,9 @@ def download_vosk_medium():
             print("✓ Cleaned up zip file")
             
             # Verify extraction
-            model_path = Path("models/vosk-model-en-us-0.42-gigaspeech")
+            model_path = Path("models/vosk-model-en-us-0.22")
             if model_path.exists():
-                print(f"\n✅ Vosk medium model installed successfully!")
+                print(f"\n✅ Vosk 0.22 model installed successfully!")
                 print(f"Location: {model_path.absolute()}")
                 
                 print("\n" + "="*70)
@@ -98,7 +98,7 @@ def download_vosk_medium():
                 print("\nUpdate your config.yaml file:")
                 print("\nstt:")
                 print("  vosk:")
-                print("    model_path: models/vosk-model-en-us-0.42-gigaspeech")
+                print("    model_path: models/vosk-model-en-us-0.22")
                 
                 print("\n" + "="*70)
                 print("Then restart the application to use the new model!")

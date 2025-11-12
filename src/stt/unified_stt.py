@@ -51,6 +51,7 @@ class UnifiedSTT:
         Start continuous listening with real-time partial results
         
         This is the NEW recommended API for voice control and interactive applications.
+        IMPORTANT: Runs in a background thread so it doesn't block the main/GUI thread.
         
         Args:
             callback: Function called with each speech result (partial or final)
@@ -70,7 +71,16 @@ class UnifiedSTT:
             self.initialize()
         
         self.logger.info("Starting continuous listening mode")
-        self.streaming_stt.start_continuous(callback)
+        
+        # Run in background thread to avoid blocking main/GUI thread
+        import threading
+        self._listening_thread = threading.Thread(
+            target=self.streaming_stt.start_continuous,
+            args=(callback,),
+            daemon=True,
+            name="VoskContinuousListening"
+        )
+        self._listening_thread.start()
     
     def stop_listening(self):
         """Stop continuous listening"""

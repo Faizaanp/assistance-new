@@ -18,16 +18,50 @@ logger = logging.getLogger(__name__)
 class DetectedObject:
     """Represents a detected object"""
     def __init__(self, label: str, confidence: float, bbox: Tuple[int, int, int, int],
-                 source: str = 'local', frame_width: int = 640):
+                 source: str = 'local', frame_width: int = 640, frame_height: int = 480):
         self.label = label
         self.confidence = confidence
         self.bbox = bbox  # (x1, y1, x2, y2)
         self.source = source  # 'local' or 'cloud'
         self.timestamp = time.time()
         self.frame_width = frame_width
+        self.frame_height = frame_height
     
     def __repr__(self):
         return f"DetectedObject({self.label}, {self.confidence:.2f}, {self.source})"
+    
+    @property
+    def position_description(self) -> str:
+        """Get position description (e.g., 'on the left', 'in center', 'on the right')"""
+        position = self.get_position()
+        if position == "left":
+            return "on the left"
+        elif position == "right":
+            return "on the right"
+        else:
+            return "in center"
+    
+    @property
+    def distance_estimate(self) -> float:
+        """
+        Estimate distance based on object size in frame
+        Uses bbox height as proxy for distance (larger = closer)
+        Returns estimated distance in meters
+        """
+        x1, y1, x2, y2 = self.bbox
+        bbox_height = y2 - y1
+        height_ratio = bbox_height / self.frame_height
+        
+        # Simple inverse relationship: larger objects are closer
+        # Calibrated so that:
+        # - Object filling 50% of frame height ≈ 1.0m
+        # - Object filling 25% of frame height ≈ 2.0m
+        # - Object filling 10% of frame height ≈ 5.0m
+        if height_ratio > 0.01:  # Avoid division by zero
+            estimated_distance = 0.5 / height_ratio
+            # Clamp to reasonable range
+            return round(min(max(estimated_distance, 0.5), 10.0), 1)
+        return 10.0  # Very far or very small object
     
     def center(self) -> Tuple[int, int]:
         """Get center point of bounding box"""
@@ -59,6 +93,24 @@ class DetectedObject:
         """
         x1, y1, x2, y2 = self.bbox
         bbox_height = y2 - y1
+        return (bbox_height / frame_height) > threshold
+    
+    def is_too_close(self, frame_height: int = 480, alert_distance: float = 1.5) -> bool:
+        """
+        Determine if object is too close and requires alert
+        Uses a higher threshold than is_close for urgent proximity warnings
+        
+        Args:
+            frame_height: Height of the frame in pixels
+            alert_distance: Distance threshold multiplier (higher = closer needed for alert)
+        
+        Returns:
+            True if object is dangerously close
+        """
+        x1, y1, x2, y2 = self.bbox
+        bbox_height = y2 - y1
+        # Alert distance of 1.5 means object must occupy ~40% of frame height
+        threshold = 0.25 * alert_distance
         return (bbox_height / frame_height) > threshold
 
 
@@ -272,7 +324,8 @@ class HybridObjectDetection:
                     
                     # Create DetectedObject
                     bbox = tuple(map(int, xyxy))
-                    det = DetectedObject(label, conf, bbox, source='local', frame_width=frame_width)
+                    det = DetectedObject(label, conf, bbox, source='local', 
+                                       frame_width=frame_width, frame_height=frame_height)
                     
                     # Filter: Only include if object is close enough
                     if det.is_close(frame_height, self.proximity_threshold):
@@ -469,9 +522,16 @@ class HybridObjectDetection:
         for det in detections:
             x1, y1, x2, y2 = det.bbox
             position = det.get_position()
+            distance = det.distance_estimate
             
-            # Choose color based on object type
-            if det.label in self.danger_objects:
+            # Determine if object is too close (< 1.5m threshold)
+            is_too_close = distance < 1.5
+            
+            # Choose color based on proximity and object type
+            if is_too_close:
+                color = (0, 0, 255)  # Red for too close (WARNING)
+                thickness = 4
+            elif det.label in self.danger_objects:
                 color = (0, 0, 255)  # Red for danger
                 thickness = 3
             elif det.label in self.important_objects:
@@ -484,8 +544,11 @@ class HybridObjectDetection:
             # Draw box with thicker lines
             cv2.rectangle(output, (x1, y1), (x2, y2), color, thickness)
             
-            # Draw label with position
-            label_text = f"{det.label} ({position})"
+            # Draw label with position and distance
+            if is_too_close:
+                label_text = f"⚠ {det.label} {distance}m ({position})"
+            else:
+                label_text = f"{det.label} {distance}m ({position})"
             
             # Add background for better readability
             (text_width, text_height), baseline = cv2.getTextSize(

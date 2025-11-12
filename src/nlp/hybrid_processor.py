@@ -135,12 +135,13 @@ class HybridNLP:
                 (r'कहां.*(?:है|हैं)', Intent.QUERY_MEMORY),  # Hindi: where is
             ],
             
-            # Reminder patterns
+            # Reminder patterns (order matters - more specific patterns first)
             CommandCategory.REMINDER: [
-                (r'remind.*me', Intent.CREATE_REMINDER),
+                (r'(?:delete|cancel|remove|clear).*reminder', Intent.DELETE_REMINDER),
                 (r'(?:list|show|what).*reminder', Intent.LIST_REMINDERS),
-                (r'acknowledge.*reminder', Intent.ACKNOWLEDGE_REMINDER),
-                (r'(?:delete|cancel|remove).*reminder', Intent.DELETE_REMINDER),
+                (r'(?:assistance|assistant).*stop', Intent.ACKNOWLEDGE_REMINDER),  # Wake word for acknowledgment
+                (r'(?:acknowledge|stop|dismiss|okay|ok|got it).*(?:reminder)?', Intent.ACKNOWLEDGE_REMINDER),
+                (r'remind.*me', Intent.CREATE_REMINDER),
                 (r'याद.*दिला', Intent.CREATE_REMINDER),  # Hindi: remind
             ],
             
@@ -169,9 +170,9 @@ class HybridNLP:
             # System patterns
             CommandCategory.SYSTEM: [
                 (r'switch.*(?:hindi|english|language)', Intent.SWITCH_LANGUAGE),
-                (r'(?:exit|quit|close|stop)', Intent.EXIT_APP),
-                (r'(?:mute|quiet|silent)', Intent.MUTE),
-                (r'help', Intent.HELP),
+                (r'(?:exit|quit|close)\s*(?:app|application|program)?', Intent.EXIT_APP),
+                (r'(?:mute|quiet|silent|unmute)', Intent.MUTE),
+                (r'(?:help|commands)', Intent.HELP),
                 (r'(?:भाषा|बदल)', Intent.SWITCH_LANGUAGE),  # Hindi: language/change
                 (r'बंद', Intent.EXIT_APP),  # Hindi: close
             ],
@@ -328,6 +329,20 @@ class HybridNLP:
             if intent == Intent.CREATE_REMINDER:
                 # Extract task and time
                 entities.update(self._extract_reminder_details(text))
+            elif intent == Intent.DELETE_REMINDER:
+                # Extract what to delete (all, specific task keyword, etc.)
+                # Extract everything after "delete/remove/clear/cancel reminder(s)"
+                match = re.search(r'(?:delete|remove|clear|cancel)\s+(?:all\s+)?reminders?\s*(.*)', text, re.IGNORECASE)
+                if match:
+                    task_part = match.group(1).strip()
+                    if task_part:
+                        entities['task'] = task_part
+                    elif 'all' in text.lower() or 'every' in text.lower() or 'clear' in text.lower():
+                        entities['task'] = 'all'
+                else:
+                    # Just "delete all" or "clear reminders"
+                    if 'all' in text.lower():
+                        entities['task'] = 'all'
         
         elif category == CommandCategory.SYSTEM:
             if intent == Intent.SWITCH_LANGUAGE:
@@ -402,15 +417,18 @@ class HybridNLP:
             details['relative'] = f"in {amount} {unit}{'s' if amount != 1 else ''}"
         
         # Extract time - absolute/recurring (at 3pm, at 15:00, on 10am)
-        # Support voice input: "one two am" → "12 am", "ten thirty pm" → "10:30 pm"
+        # Support voice input: "one two am" → "12 am", "ten thirty pm" → "10:30 pm"  
         # Check for "on" keyword which indicates recurring
         
-        # Pattern 1: Spoken time with optional minutes (e.g., "one two am", "ten thirty pm", "two fifteen am")
-        # Special handling: "one two" = 12, "one one" = 11, "one zero" = 10
+        # Pattern 1: Spoken time with optional minutes (e.g., "one two am", "ten thirty pm", "eight fifty six pm")
+        # Special handling: "one two" = 12:00, "one one" = 11:00, "one zero" = 10:00
+        # Also handles minutes: "one fifteen am" = 1:15, "ten thirty pm" = 10:30, "eight fifty six pm" = 8:56
+        # Support 3-word minutes: "fifty six" = 56, "forty five" = 45
         spoken_time_match = re.search(
             r'(?:on|at)\s+(zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+'
-            r'(zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|'
-            r'sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty)\s*(am|pm)',
+            r'(?:(zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|'
+            r'sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty)\s+)?'
+            r'(?:(one|two|three|four|five|six|seven|eight|nine)\s+)?(am|pm)',
             text, re.IGNORECASE
         )
         
@@ -431,7 +449,7 @@ class HybridNLP:
             meridiem = 'am'
             
             if spoken_time_match:
-                # Two-word time: could be hour+minute OR tens+ones for hour
+                # Handle 1-3 word time formats
                 word_to_num = {
                     'zero': 0, 'one': 1, 'two': 2, 'three': 3, 'four': 4, 'five': 5,
                     'six': 6, 'seven': 7, 'eight': 8, 'nine': 9, 'ten': 10,
@@ -440,27 +458,47 @@ class HybridNLP:
                     'twenty': 20, 'thirty': 30, 'forty': 40, 'fifty': 50
                 }
                 
-                first_word = spoken_time_match.group(1).lower()
-                second_word = spoken_time_match.group(2).lower()
-                meridiem = spoken_time_match.group(3).lower()
+                first_word = spoken_time_match.group(1).lower()     # Hour (always present)
+                second_word = (spoken_time_match.group(2) or '').lower().strip()  # Minute tens
+                third_word = (spoken_time_match.group(3) or '').lower().strip()   # Minute ones
+                meridiem = spoken_time_match.group(4).lower()
                 
                 first_num = word_to_num.get(first_word, 0)
-                second_num = word_to_num.get(second_word, 0)
                 
-                # Check if this is a combined hour (e.g., "one two" = 12, "one one" = 11, "one zero" = 10)
-                # If first number is 1-2 and second is 0-9, combine as hour
-                if first_num <= 2 and second_num <= 9:
-                    # Combine: "one two" → 12, "two three" → 23, "one zero" → 10
-                    hour = first_num * 10 + second_num
+                # Case 1: Only hour (e.g., "eight pm")
+                if not second_word and not third_word:
+                    hour = first_num
                     minute = 0
-                # Check if second word is a minute word (20, 30, 40, 50, 15, 45)
-                elif second_num in [15, 20, 30, 40, 45, 50]:
-                    hour = first_num
-                    minute = second_num
+                
+                # Case 2: Hour + one word (could be combined hour or minutes)
+                elif second_word and not third_word:
+                    second_num = word_to_num.get(second_word, 0)
+                    
+                    if second_num in [15, 30, 45]:
+                        # Definitely minutes: "one fifteen" = 1:15, "ten thirty" = 10:30
+                        hour = first_num
+                        minute = second_num
+                    elif first_num <= 2 and second_num <= 9:
+                        # Combined hour: "one two" = 12, "one zero" = 10
+                        hour = first_num * 10 + second_num
+                        minute = 0
+                    elif second_num in [20, 40, 50]:
+                        # Minute values: "one twenty" = 1:20, "eight fifty" = 8:50
+                        hour = first_num
+                        minute = second_num
+                    else:
+                        # Default: treat as minutes
+                        hour = first_num
+                        minute = second_num
+                
+                # Case 3: Hour + two words for minutes (e.g., "eight fifty six" = 8:56)
                 else:
-                    # Default: treat as hour:minute
+                    second_num = word_to_num.get(second_word, 0)
+                    third_num = word_to_num.get(third_word, 0)
+                    
+                    # Combine second and third for minutes
                     hour = first_num
-                    minute = second_num
+                    minute = second_num + third_num  # "fifty six" = 50 + 6 = 56
                     
             elif single_spoken_match:
                 # Single word + am/pm (e.g., "ten am")
