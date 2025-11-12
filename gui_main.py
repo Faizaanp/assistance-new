@@ -8,7 +8,6 @@ import tkinter as tk
 from tkinter import scrolledtext
 import threading
 import time
-from datetime import datetime, timedelta
 import cv2
 from PIL import Image, ImageTk
 from pathlib import Path
@@ -16,7 +15,7 @@ import yaml
 from typing import Optional
 
 # Import all modules
-from src.stt.vosk_streaming_stt import VoskStreamingSTT, SpeechResult
+from src.stt.hybrid_stt import HybridSTT
 from src.tts.hybrid_tts import HybridTTS
 from src.vision.hybrid_detector import HybridObjectDetection
 from src.vision.hybrid_ocr import HybridOCR
@@ -66,10 +65,6 @@ class VoiceGUI:
         self._last_tts_time = {}
         self._tts_cooldown = 5.0  # 5 seconds cooldown for same message
         
-        # Proximity warning tracking - track last warned distance per object
-        self._last_warned_distance = {}  # {object_label: distance}
-        self._distance_change_threshold = 0.2  # Only warn if distance changes by 0.2m or more
-        
         # Initialize modules
         self._init_modules()
         
@@ -82,17 +77,11 @@ class VoiceGUI:
         # Start voice listener
         self._start_voice_loop()
         
-        # Start clock update
-        self._update_clock()
-        
         logger.info("Voice GUI ready!")
     
     def _init_modules(self):
         """Initialize all AI modules"""
-        # NEW: Use VoskStreamingSTT instead of HybridSTT
-        self.stt = VoskStreamingSTT(self.config)
-        self.stt.initialize()
-        
+        self.stt = HybridSTT(self.config)
         self.tts = HybridTTS(self.config)
         self.nlp = HybridNLP(self.config)
         self.detector = HybridObjectDetection(self.config)
@@ -124,18 +113,9 @@ class VoiceGUI:
                                      bg='#2d2d2d', fg='#90EE90', font=('Arial', 12))
         self.status_label.pack(side=tk.LEFT, padx=20)
         
-        # Clock and next reminder display
-        self.clock_label = tk.Label(status_bar, text="🕐 00:00:00", 
-                                   bg='#2d2d2d', fg='#4FC3F7', font=('Arial', 12, 'bold'))
-        self.clock_label.pack(side=tk.RIGHT, padx=10)
-        
-        self.next_reminder_label = tk.Label(status_bar, text="⏰ No reminders", 
-                                           bg='#2d2d2d', fg='#FFB74D', font=('Arial', 10))
-        self.next_reminder_label.pack(side=tk.RIGHT, padx=10)
-        
-        self.reminder_status = tk.Label(status_bar, text="📋 0 active", 
+        self.reminder_status = tk.Label(status_bar, text="⏰ Reminders: 0", 
                                        bg='#2d2d2d', fg='#FFB74D', font=('Arial', 10))
-        self.reminder_status.pack(side=tk.RIGHT, padx=10)
+        self.reminder_status.pack(side=tk.RIGHT, padx=20)
         
         # Main container
         main_container = tk.Frame(self.root, bg='#1a1a1a')
@@ -297,7 +277,9 @@ class VoiceGUI:
                     args=(frame.copy(),),
                     daemon=True
                 ).start()
-            # DON'T clear detections - keep showing previous until new ones arrive
+            else:
+                # Clear detections on non-detect frames to avoid sticking
+                self.latest_detections = []
             
             # Draw detections on frame if available
             if hasattr(self, 'latest_detections') and self.latest_detections:
@@ -325,43 +307,6 @@ class VoiceGUI:
             # Filter by minimum confidence threshold (50% like smart_assistant)
             min_confidence = 0.5
             filtered_results = [r for r in results if r.confidence >= min_confidence]
-            
-            # Check for objects that are too close (<1.5m) - PRIORITY ALERT
-            too_close_objects = [r for r in filtered_results if r.is_too_close(alert_distance=1.5)]
-            
-            if too_close_objects:
-                # URGENT: Alert about close objects immediately
-                close_obj = too_close_objects[0]  # Most important
-                obj_key = f"{close_obj.label}_{close_obj.position_description}"
-                current_distance = close_obj.distance_estimate
-                
-                # Check if we should warn:
-                # 1. First time seeing this object close
-                # 2. Distance changed by more than threshold (0.2m)
-                should_warn = False
-                
-                if obj_key not in self._last_warned_distance:
-                    # First time - warn!
-                    should_warn = True
-                else:
-                    # Check if distance changed significantly
-                    last_distance = self._last_warned_distance[obj_key]
-                    distance_change = abs(current_distance - last_distance)
-                    
-                    if distance_change >= self._distance_change_threshold:
-                        # Distance changed enough - warn again!
-                        should_warn = True
-                
-                if should_warn:
-                    # Update last warned distance
-                    self._last_warned_distance[obj_key] = current_distance
-                    
-                    alert_msg = f"Warning! {close_obj.label} {close_obj.position_description}, only {close_obj.distance_estimate} meters away!"
-                    logger.warning(f"CLOSE ALERT: {alert_msg}")
-                    self._add_message(f"⚠️ {alert_msg}", 'reminder')
-                    if not self.muted:
-                        self.tts.speak(alert_msg, wait=False)
-                    return  # Don't do normal announcement after close alert
             
             if filtered_results:
                 # Get summary with positions for announcement
@@ -391,65 +336,53 @@ class VoiceGUI:
             logger.error(f"Auto-detection error: {e}")
     
     def _start_voice_loop(self):
-        """Start continuous voice listening (streaming - no pauses!)"""
+        """Start voice listening loop with proper pauses"""
         def voice_loop():
             self._add_message("🎤 Voice recognition started. Say 'exit' to quit.", 'system')
-            self._add_message("🎤 Continuous listening mode active - speak naturally!", 'system')
             self._add_message("", 'system')
             
-            # Callback for speech results
-            def on_speech_result(result: SpeechResult):
-                """Handle speech results from streaming STT"""
-                if not self.running:
-                    self.stt.stop()
-                    return
-                
-                if result.is_final:
-                    # Final result - complete sentence
-                    self.status_label.config(text="● Processing...", fg='#4FC3F7')
-                    self.listen_btn.config(text="⚙️ Processing...", bg='#2196F3')
-                    
-                    self._add_message(f"👤 YOU: {result.text}", 'user')
-                    logger.info(f"Recognized (vosk streaming): {result.text}")
-                    
-                    # Process command
-                    self._process_voice_command(result.text)
-                    
+            while self.running:
+                try:
+                    # Update status
                     self.status_label.config(text="● Listening...", fg='#FFEB3B')
                     self.listen_btn.config(text="🎤 LISTENING...", bg='#FF9800')
+                    self._add_message("🎤 Listening...", 'listening')
                     
-                else:
-                    # Partial result - show what user is saying
-                    if result.text:
-                        self.status_label.config(text=f"● Speaking: {result.text[:30]}...", fg='#FFEB3B')
-            
-            # Update status
-            self.status_label.config(text="● Listening...", fg='#FFEB3B')
-            self.listen_btn.config(text="🎤 LISTENING...", bg='#FF9800')
-            
-            try:
-                # Start continuous listening (blocks until stopped)
-                self.stt.start_continuous(on_speech_result)
-            except Exception as e:
-                logger.error(f"Voice loop error: {e}")
-                self._add_message(f"❌ Error: {str(e)}", 'system')
+                    # Listen with shorter timeout (3 seconds instead of 10)
+                    text, backend = self.stt.listen_and_recognize(timeout=3)
+                    
+                    if text:
+                        # Only process if we got actual text
+                        self.status_label.config(text="● Processing...", fg='#4FC3F7')
+                        self.listen_btn.config(text="⚙️ Processing...", bg='#2196F3')
+                        
+                        self._add_message(f"👤 YOU: {text}", 'user')
+                        logger.info(f"Recognized ({backend}): {text}")
+                        
+                        # Process command
+                        self._process_voice_command(text)
+                        
+                        self.status_label.config(text="● Ready", fg='#90EE90')
+                        self.listen_btn.config(text="🎤 Ready", bg='#4CAF50')
+                        
+                        # Pause after processing to avoid immediate re-capture
+                        time.sleep(1)
+                    else:
+                        # No speech detected - pause before retry
+                        self.status_label.config(text="● Ready", fg='#90EE90')
+                        self.listen_btn.config(text="🎤 Ready", bg='#4CAF50')
+                        time.sleep(0.5)  # Short pause before next listen
+                    
+                except Exception as e:
+                    logger.error(f"Voice loop error: {e}")
+                    self._add_message(f"❌ Error: {str(e)}", 'system')
+                    time.sleep(1)
         
         threading.Thread(target=voice_loop, daemon=True).start()
     
     def _process_voice_command(self, text):
         """Process voice command"""
         try:
-            # Check for acknowledgment phrases first
-            text_lower = text.lower().strip()
-            if any(phrase in text_lower for phrase in ['assistant stop', 'stop reminder', 'okay stop', 'ok stop']):
-                self._handle_reminder_acknowledge()
-                return
-            
-            # Check for clear reminders command
-            if any(phrase in text_lower for phrase in ['clear reminders', 'clear all reminders', 'delete all reminders']):
-                self._handle_reminder_clear()
-                return
-            
             # Parse with NLP
             result = self.nlp.process(text)
             intent = result.get('intent', 'unknown')
@@ -577,15 +510,9 @@ class VoiceGUI:
             self.tts.speak(msg, wait=False)
     
     def _handle_reminder_create(self, entities):
-        """Handle reminder creation with fragment buffering and recurring support"""
+        """Handle reminder creation with fragment buffering support"""
         task = entities.get('task', '')
         time_str = entities.get('relative', '') or entities.get('time', '')
-        recurring = entities.get('recurring', False)
-        recurring_time = entities.get('recurring_time')
-        
-        # Debug logging
-        logger.info(f"Reminder create - Task: '{task}', Time: '{time_str}', Recurring: {recurring}, RecurTime: {recurring_time}")
-        logger.info(f"Full entities: {entities}")
         
         # Fragment buffering: handle incomplete commands
         # Clean up expired pending (8 second window)
@@ -610,18 +537,13 @@ class VoiceGUI:
         
         # Full command: create reminder
         if task and time_str:
-            logger.info(f"Attempting to create reminder: task='{task}', time='{time_str}'")
-            reminder = self.reminders.create_reminder(task, time_str, recurring, recurring_time)
+            reminder = self.reminders.create_reminder(task, time_str)
             if reminder:
-                if recurring:
-                    msg = f"Okay, I'll remind you to {task} every day at {recurring_time}"
-                else:
-                    msg = f"Okay, I'll remind you to {task} {time_str}"
+                msg = f"Okay, I'll remind you to {task} {time_str}"
                 # Update reminder display immediately
                 self._update_reminder_display()
                 self._pending_reminder = None  # Clear any pending buffer
             else:
-                logger.error(f"Failed to create reminder: task='{task}', time='{time_str}'")
                 msg = "Sorry, I couldn't create that reminder"
         else:
             # Only prompt if nothing is pending
@@ -647,37 +569,6 @@ class VoiceGUI:
                     msg += f"{r.task} in {due_in} minutes. "
         else:
             msg = "You have no active reminders"
-        
-        self._add_message(f"🤖 ASSISTANT: {msg}", 'assistant')
-        if not self.muted:
-            self.tts.speak(msg, wait=False)
-    
-    def _handle_reminder_acknowledge(self):
-        """Handle reminder acknowledgment"""
-        # Acknowledge the most recent (or currently alerting) reminder
-        success = self.reminders.acknowledge_reminder()
-        
-        if success:
-            # Update display immediately
-            self._update_reminder_display()
-            msg = "Okay, reminder acknowledged"
-        else:
-            msg = "No reminder to acknowledge"
-        
-        self._add_message(f"🤖 ASSISTANT: {msg}", 'assistant')
-        if not self.muted:
-            self.tts.speak(msg, wait=False)
-    
-    def _handle_reminder_clear(self):
-        """Handle clear all reminders command"""
-        success = self.reminders.clear_all_reminders()
-        
-        if success:
-            # Update display immediately
-            self._update_reminder_display()
-            msg = "All reminders cleared"
-        else:
-            msg = "Failed to clear reminders"
         
         self._add_message(f"🤖 ASSISTANT: {msg}", 'assistant')
         if not self.muted:
@@ -764,50 +655,10 @@ class VoiceGUI:
         self.root.after(5000, self._update_status)
     
     def _update_reminder_display(self):
-        """Update reminder count and next reminder in status bar"""
+        """Update reminder count in status bar"""
         reminders = self.reminders.list_reminders()
         count = len(reminders) if reminders else 0
-        self.reminder_status.config(text=f"📋 {count} active")
-        
-        # Update next reminder
-        if reminders:
-            next_reminder = reminders[0]  # Already sorted by due time
-            due_time = datetime.fromtimestamp(next_reminder.due_time)
-            now = datetime.now()
-            diff = (due_time - now).total_seconds()
-            
-            if diff < 0:
-                time_str = "OVERDUE!"
-                color = '#FF5252'
-            elif diff < 60:
-                time_str = f"in {int(diff)}s"
-                color = '#FF9800'
-            elif diff < 3600:
-                time_str = f"in {int(diff/60)}m"
-                color = '#FFB74D'
-            else:
-                time_str = f"at {due_time.strftime('%H:%M')}"
-                color = '#FFB74D'
-            
-            recurring_marker = "🔄 " if next_reminder.recurring else ""
-            self.next_reminder_label.config(
-                text=f"⏰ {recurring_marker}{next_reminder.task}: {time_str}",
-                fg=color
-            )
-        else:
-            self.next_reminder_label.config(text="⏰ No reminders", fg='#FFB74D')
-    
-    def _update_clock(self):
-        """Update clock display"""
-        now = datetime.now()
-        time_str = now.strftime('%H:%M:%S')
-        self.clock_label.config(text=f"🕐 {time_str}")
-        
-        # Also update next reminder
-        self._update_reminder_display()
-        
-        # Schedule next update
-        self.root.after(1000, self._update_clock)
+        self.reminder_status.config(text=f"⏰ Reminders: {count}")
     
     def _simplify_hindi(self, text: str) -> str:
         """Simplify Hindi"""

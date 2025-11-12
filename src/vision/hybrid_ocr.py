@@ -68,76 +68,60 @@ class HybridOCR:
         # PaddleOCR will be lazy-loaded when first used (slow)
         self._init_tesseract()
         
-        # Skip PaddleOCR initialization - has tensor errors, use Tesseract only
-        # if self.local_primary == 'paddleocr':
-        #     logger.info("Primary OCR is PaddleOCR, initializing now...")
-        #     self._init_paddleocr()
-        logger.info("PaddleOCR disabled due to tensor errors - using Tesseract only")
+        # If tesseract not available and paddleocr is primary, load paddleocr now
+        if not self.tesseract_available and self.local_primary == 'paddleocr':
+            self._init_paddleocr()
         
         if self.cloud_enabled:
             self._init_cloud_api()
         
-        logger.info(f"HybridOCR initialized: mode={self.mode}, primary={self.local_primary}, PaddleOCR={self.paddleocr_available}, Tesseract={self.tesseract_available}")
+        logger.info(f"HybridOCR initialized: mode={self.mode}, primary={self.local_primary}")
     
     def _init_tesseract(self):
         """Initialize Tesseract OCR"""
         try:
             import pytesseract
-            import os
-            import shutil
             
-            # Possible installation paths
+            # Try to set Tesseract path if not in PATH
+            import os
             possible_paths = [
                 r'C:\Program Files\Tesseract-OCR\tesseract.exe',
                 r'C:\Program Files (x86)\Tesseract-OCR\tesseract.exe',
                 r'C:\Tesseract-OCR\tesseract.exe',
             ]
             
-            # First check if 'tesseract' command is available in PATH
-            tesseract_cmd = shutil.which('tesseract')
-            
-            if tesseract_cmd:
-                # Found in PATH
-                logger.info(f"Tesseract found in PATH: {tesseract_cmd}")
-            else:
-                # Not in PATH, search known installation directories
-                logger.info("Tesseract not in PATH, searching installation directories...")
+            # Check if tesseract is in PATH
+            tesseract_cmd = None
+            try:
+                pytesseract.get_tesseract_version()
+                tesseract_cmd = 'tesseract'  # In PATH
+            except:
+                # Not in PATH, try to find it
                 for path in possible_paths:
                     if os.path.exists(path):
                         pytesseract.pytesseract.tesseract_cmd = path
                         tesseract_cmd = path
-                        logger.info(f"Tesseract found at: {path}")
                         break
             
             if tesseract_cmd:
-                # Verify it works by getting version
-                try:
-                    version = pytesseract.get_tesseract_version()
-                    logger.info(f"Tesseract version: {version}")
-                    
-                    # Get config from settings
-                    local_cfg = self.config.get('ocr', {}).get('local', {})
-                    tess_cfg = local_cfg.get('tesseract', {})
-                    
-                    self.tess_lang = tess_cfg.get('lang', 'eng+hin')
-                    self.tess_config = tess_cfg.get('config', '--psm 6')
-                    
-                    self.tesseract_available = True
-                    logger.info(f"Tesseract initialized successfully: lang={self.tess_lang}")
-                except Exception as e:
-                    logger.error(f"Tesseract found but failed to get version: {e}")
-                    self.tesseract_available = False
+                # Test if tesseract is available
+                version = pytesseract.get_tesseract_version()
+                logger.info(f"Tesseract version: {version}")
+                
+                # Get config from settings
+                local_cfg = self.config.get('ocr', {}).get('local', {})
+                tess_cfg = local_cfg.get('tesseract', {})
+                
+                self.tess_lang = tess_cfg.get('lang', 'eng+hin')
+                self.tess_config = tess_cfg.get('config', '--psm 6')
+                
+                self.tesseract_available = True
+                logger.info(f"Tesseract initialized: lang={self.tess_lang}")
             else:
-                logger.info("Tesseract not installed - OCR features will be unavailable")
-                logger.info("To install Tesseract: https://github.com/UB-Mannheim/tesseract/wiki")
-                self.tesseract_available = False
+                logger.warning("Tesseract not found. Please install from https://github.com/UB-Mannheim/tesseract/wiki")
             
-        except ImportError:
-            logger.warning("pytesseract module not installed: pip install pytesseract")
-            self.tesseract_available = False
         except Exception as e:
-            logger.error(f"Tesseract initialization error: {e}")
-            self.tesseract_available = False
+            logger.warning(f"Tesseract not available: {e}")
     
     def _init_paddleocr(self):
         """Initialize PaddleOCR (lazy-loaded when first used)"""
@@ -169,15 +153,16 @@ class HybridOCR:
                 use_angle_cls = paddle_cfg.get('use_angle_cls', True)
                 det_db_thresh = paddle_cfg.get('det_db_thresh', 0.3)
                 det_db_box_thresh = paddle_cfg.get('det_db_box_thresh', 0.5)
-                # Note: use_gpu parameter removed in PaddleOCR 3.x+, uses paddle.device instead
+                use_gpu = paddle_cfg.get('use_gpu', False)
                 
                 # Initialize PaddleOCR with detection thresholds
+                # Note: show_log parameter removed - not supported in PaddleOCR 3.x+
                 self.paddle_engine = PaddleOCR(
                     lang=lang,
                     use_angle_cls=use_angle_cls,
                     det_db_thresh=det_db_thresh,
-                    det_db_box_thresh=det_db_box_thresh
-                    # use_gpu removed - PaddleOCR automatically detects GPU availability
+                    det_db_box_thresh=det_db_box_thresh,
+                    use_gpu=use_gpu
                 )
             finally:
                 # Restore stdout/stderr

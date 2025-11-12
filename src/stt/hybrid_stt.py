@@ -12,7 +12,6 @@ import io
 import wave
 import requests
 import threading
-import json
 
 logger = logging.getLogger(__name__)
 
@@ -283,10 +282,6 @@ class HybridSTT:
         Returns:
             Tuple of (recognized_text, backend_used)
         """
-        # Vosk-only mode (most reliable, no Google fallback)
-        if self.mode == 'vosk_only' or not self.config.get('stt', {}).get('use_google', True):
-            return self._recognize_vosk(audio)
-        
         if self.mode == 'offline':
             return self._recognize_vosk(audio)
         
@@ -415,39 +410,14 @@ class HybridSTT:
             if text:
                 # Filter out single letters, short noise words, or empty results
                 text = text.strip()
-                
                 # Ignore very short results (likely noise)
                 if len(text) < 3:
                     logger.debug(f"Vosk result too short (likely noise): '{text}'")
                     return None, 'vosk'
-                
-                # Ignore common noise words and filler words that Vosk picks up from silence
-                noise_words = {
-                    'huh', 'uh', 'um', 'ah', 'hmm', 'mm', 'oh', 'eh', 'a', 'i',
-                    'the', 'and', 'to', 'of', 'in', 'it', 'is', 'be', 'on',  # Background noise often triggers these
-                    'yeah', 'yes', 'no', 'okay', 'ok', 'hi', 'hello', 'hey'  # Only when isolated
-                }
-                
-                # Valid single-word commands (exceptions to 2-word rule)
-                valid_single_commands = {
-                    'exit', 'quit', 'stop', 'help', 'pause', 'resume',
-                    'mute', 'unmute', 'louder', 'quieter', 'status'
-                }
-                
-                # Check if it's ONLY a noise word (not part of a phrase)
-                words = text.lower().split()
-                if len(words) == 1:
-                    word = words[0]
-                    # Allow valid single-word commands
-                    if word in valid_single_commands:
-                        logger.info(f"Vosk STT: '{text}' (single-word command)")
-                        return text, 'vosk'
-                    # Block noise words
-                    if word in noise_words:
-                        logger.debug(f"Vosk recognized noise word: '{text}' - ignoring")
-                        return None, 'vosk'
-                    # Block other single words (likely noise)
-                    logger.debug(f"Vosk result too short (single word): '{text}' - ignoring")
+                # Ignore common noise words that Vosk picks up
+                noise_words = {'huh', 'uh', 'um', 'ah', 'hmm', 'mm', 'oh', 'eh', 'a', 'i'}
+                if text.lower() in noise_words:
+                    logger.debug(f"Vosk recognized noise word: '{text}'")
                     return None, 'vosk'
                 
                 logger.info(f"Vosk STT: '{text}'")
@@ -476,120 +446,6 @@ class HybridSTT:
             return None, 'timeout'
         
         return self.recognize(audio)
-    
-    def listen_continuous(self, callback, source=None, chunk_duration=0.5):
-        """
-        Continuous listening using Vosk streaming (like project remake)
-        Processes audio in small chunks without waiting for pauses
-        
-        Args:
-            callback: Function to call with partial and final results (text, is_final)
-            source: Audio source (if None, uses microphone)
-            chunk_duration: Duration of each audio chunk in seconds
-            
-        Usage:
-            def handle_result(text, is_final):
-                if is_final:
-                    print(f"Final: {text}")
-                else:
-                    print(f"Partial: {text}", end='\r')
-            
-            stt.listen_continuous(handle_result)
-        """
-        import pyaudio
-        import queue
-        import threading
-        
-        if self.vosk_recognizer is None:
-            logger.error("Vosk model not loaded, cannot use continuous listening")
-            return
-        
-        # Audio settings
-        sample_rate = 16000
-        chunk_size = int(sample_rate * chunk_duration)
-        
-        # Queue for audio chunks
-        audio_queue = queue.Queue()
-        
-        # Recording flag
-        stop_flag = threading.Event()
-        
-        def audio_callback(in_data, frame_count, time_info, status):
-            """PyAudio callback to capture audio chunks"""
-            audio_queue.put(in_data)
-            return (in_data, pyaudio.paContinue)
-        
-        # Start PyAudio stream
-        p = pyaudio.PyAudio()
-        stream = p.open(
-            format=pyaudio.paInt16,
-            channels=1,
-            rate=sample_rate,
-            input=True,
-            frames_per_buffer=chunk_size,
-            stream_callback=audio_callback
-        )
-        
-        logger.info("Continuous listening started (Vosk streaming)...")
-        stream.start_stream()
-        
-        try:
-            while stream.is_active() and not stop_flag.is_set():
-                try:
-                    # Get audio chunk from queue (non-blocking with timeout)
-                    data = audio_queue.get(timeout=0.1)
-                    
-                    # Feed to Vosk
-                    if self.vosk_recognizer.AcceptWaveform(data):
-                        # Final result (sentence complete)
-                        result = json.loads(self.vosk_recognizer.Result())
-                        text = result.get('text', '').strip()
-                        
-                        if text:
-                            # Apply noise filtering
-                            words = text.lower().split()
-                            
-                            # Define noise words (same as in recognize method)
-                            noise_words = {
-                                'the', 'a', 'an', 'i', 'you', 'we', 'they',
-                                'uh', 'um', 'ah', 'mm', 'huh', 'hmm',
-                                'er', 'like', 'so', 'well', 'okay', 'ok',
-                                'is', 'are', 'was', 'were', 'be', 'been',
-                                'have', 'has', 'had', 'do', 'does', 'did',
-                                'it', 'he', 'she', 'my', 'your', 'our', 'their',
-                                'this', 'that', 'these', 'those', 'to', 'for'
-                            }
-                            
-                            # Filter noise words
-                            if len(words) == 1 and words[0] in noise_words:
-                                continue
-                            
-                            # Require 2+ words unless whitelisted
-                            if len(words) < 2 and text.lower() not in ['yes', 'no', 'stop', 'pause', 'resume', 'list', 'clear']:
-                                continue
-                            
-                            callback(text, is_final=True)
-                    else:
-                        # Partial result (user still speaking)
-                        partial = json.loads(self.vosk_recognizer.PartialResult())
-                        text = partial.get('partial', '').strip()
-                        
-                        if text:
-                            callback(text, is_final=False)
-                
-                except queue.Empty:
-                    continue
-                except KeyboardInterrupt:
-                    logger.info("Stopping continuous listening...")
-                    stop_flag.set()
-                    break
-        
-        finally:
-            # Cleanup
-            stream.stop_stream()
-            stream.close()
-            p.terminate()
-            logger.info("Continuous listening stopped")
     
     def set_language(self, language: str):
         """Change recognition language (e.g., 'en-IN', 'hi-IN')"""
