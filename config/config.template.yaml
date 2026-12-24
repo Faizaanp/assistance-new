@@ -170,8 +170,8 @@ reminders:
 
 # IP Webcam
 ipcam:
-  enabled: true
-  use_audio: true  # Use IP webcam microphone for voice input (if false, uses PC microphone)
+  enabled: false  # set true to use Android IP Webcam instead of the laptop camera/mic
+  use_audio: false  # true = take audio from IP Webcam; false = use the PC microphone  # Use IP webcam microphone for voice input (if false, uses PC microphone)
   video_url: http://192.168.1.100:8080/video
   audio_url: http://192.168.1.100:8080/audio.wav
   fps: 60  # Reduced FPS to avoid connection issues
