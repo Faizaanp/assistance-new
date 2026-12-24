@@ -1,257 +1,212 @@
-# Configuration template for Blind Assistant
-# Copy this to config.yaml and customize
-
-# System Settings
-system:
-  max_ram_mb: 3000  # Maximum RAM usage (for Pi 4 with 4GB)
-  enable_gpu: false  # Set true if CUDA available
-  log_level: INFO  # DEBUG, INFO, WARNING, ERROR
-  privacy_mode: true  # Minimize cloud data retention
+---
+# Blind Assistant - configuration template
+# Copy to config/config.yaml and edit for your machine (config/config.yaml is gitignored).
+# Blind Assistant Configuration
 
 # Language Settings
 language:
-  primary: en  # en, hi
-  secondary: hi  # Fallback language
-  auto_detect: true  # Auto-detect language from speech
-  translation_enabled: true
-
-# IP Webcam Settings
-ipcam:
-  enabled: true
-  video_url: "http://192.168.1.100:8080/video"
-  audio_url: "http://192.168.1.100:8080/audio.wav"
-  resolution: [640, 480]  # Width, Height
-  fps: 10  # Frames per second
-  stereo_enabled: false  # Enable for dual camera navigation
-  stereo_baseline_cm: 6.5  # Distance between cameras (for depth)
+  primary: en  # en or hi
+  secondary: hi
+  auto_detect: true
 
 # Speech-to-Text (Hybrid)
 stt:
-  mode: hybrid  # hybrid, online, offline
-  primary: google  # google, whisper, vosk
-  fallback: vosk  # vosk for offline
-  language: hi-IN  # hi-IN, en-IN, en-US
-  energy_threshold: 300
-  pause_threshold: 0.8
-  phrase_time_limit: 5.0
+  primary: vosk  # Use Vosk for continuous, reliable offline recognition
+  fallback: google
+  language: en-IN
+  timeout: 5
+  phrase_time_limit: 10  # Increased from 5 to 10 - allows longer commands
+  energy_threshold: 400  # Lowered from 1000 - more sensitive to catch speech
+  pause_threshold: 1.5  # Increased from 0.8 to 1.5 - wait longer for complete sentence
+  dynamic_energy_threshold: true  # Auto-adjust for ambient noise
   
-  # Online STT settings
-  google:
-    enabled: true
-    timeout: 5.0
-  
-  whisper:
-    enabled: false  # Set true to use Hugging Face Whisper
-    model: openai/whisper-small  # small, medium, large
-    use_hf_inference: true  # Use free Hugging Face API
-  
-  # Offline fallback
+  # Vosk-specific settings for better accuracy
   vosk:
-    model_path: models/vosk-model-small-en-us-0.15
-    lazy_load: true  # Only load when offline
+    model_path: models/vosk-model-en-us-0.22  # Small model (50MB) - good balance
+    lazy_load: false  # Load immediately for faster first use
+    sample_rate: 16000
+    # Consider upgrading to larger model for better accuracy:
+    # vosk-model-en-us-0.22 (1.8GB) - much better accuracy
+    # Download from: https://alphacephei.com/vosk/models
 
 # Text-to-Speech (Hybrid)
 tts:
-  mode: hybrid  # hybrid, online, offline
-  primary: gtts  # gtts, coqui, pyttsx3
-  fallback: pyttsx3  # pyttsx3 for offline
-  language: en  # en, hi
-  rate: 170  # Words per minute
-  volume: 1.0  # 0.0 to 1.0
-  cache_enabled: true  # Cache generated audio
-  cache_max_size_mb: 100
+  mode: hybrid
+  primary: gtts  # Google TTS for better voice quality
+  fallback: pyttsx3
+  language: en
   
-  # gTTS settings
+  # gTTS settings (online, better quality)
   gtts:
-    enabled: true
+    tld: com  # .com, .co.in, .co.uk, etc
     slow: false
-    tld: com  # com, co.in, co.uk
-  
-  # Coqui TTS (optional)
-  coqui:
-    enabled: false
-    model: tts_models/en/ljspeech/tacotron2-DDC
-  
-  # Offline fallback
+    
+  # pyttsx3 settings (offline fallback)
   pyttsx3:
-    voice_index: 0  # System voice to use
+    rate: 160  # Slightly faster for efficiency
+    volume: 0.95  # Louder for better audibility
+    voice_index: 0  # 0 = default, 1 = female (if available)
+    
+  cache_enabled: true
+  cache_size_mb: 150  # Increased from 100 - more phrases cached
+  preload_common_phrases: true  # Preload frequent responses
 
 # Object Detection (Hybrid)
-object_detection:
-  mode: hybrid  # hybrid, local, cloud
-  local_enabled: true
-  cloud_enabled: true
+detection:
+  primary: yolo  # yolo, roboflow
+  model: yolov8n.pt  # nano model (fastest, lowest CPU)
+  confidence: 0.45  # Slightly lower for better detection
+  iou_threshold: 0.45  # Balanced accuracy
+  max_detections: 12  # Balanced amount
+  imgsz: 384  # Balanced size - not too slow, not too blurry (was 320)
+  half: false  # Use FP16 for 2x speed (needs GPU)
+  device: cpu  # cpu or 0 for GPU
+  agnostic_nms: true  # Enable for faster NMS
+  augment: false  # No test-time augmentation for speed
+  proximity_threshold: 0.25  # Object must occupy 25% of frame height to be announced
   
-  # Local YOLO
-  local:
-    model: yolov8n.pt  # yolov8n, yolov8s
-    confidence: 0.4
-    iou: 0.7
-    imgsz: 320  # Image size for inference
-    max_det: 100
-    fps: 10  # Process 10 frames/sec locally
+  # Distance thresholds (in meters)
+  warning_distance: 1.5  # Objects closer than this trigger "too close" warnings
+  announce_distance: 2.0  # Only announce objects farther than this (normal detection)
   
-  # Cloud API
-  cloud:
-    provider: roboflow  # roboflow, huggingface
-    fps: 1  # Send 1 frame/sec to cloud
-    confidence: 0.5
-    
-    roboflow:
-      enabled: false  # Set true if you have API key
-      workspace: ""
-      project: coco-dataset
-      version: 1
-    
-    huggingface:
-      enabled: false
-      model: facebook/detr-resnet-50
-  
-  # Important objects to prioritize
-  important_objects:
-    - person
-    - car
-    - chair
-    - door
-    - stairs
-    - keys
-    - phone
-    - wallet
-    - bottle
-    - cup
-  
-  # Danger objects for alerts
   danger_objects:
     - car
     - truck
-    - bus
     - motorcycle
     - bicycle
     - traffic light
     - stop sign
     - fire hydrant
+    - bus
+    - train
 
-# OCR (Hybrid)
+# OCR (Hybrid - OFFLINE FIRST)
 ocr:
-  mode: hybrid  # hybrid, local, cloud
-  auto_ocr_enabled: true  # Auto-OCR on text objects
+  mode: offline  # offline = only local, hybrid = try cloud then local
+  primary: paddleocr  # PaddleOCR has better accuracy than Tesseract
+  fallback: tesseract  # Fallback to Tesseract if PaddleOCR fails
+  auto_ocr_enabled: true  # Auto-detect text in objects
   
-  # Local OCR
+  # Local OCR settings (BOTH OFFLINE ENGINES)
   local:
-    primary: paddleocr  # paddleocr, tesseract
+    primary: paddleocr
+    
+    # PaddleOCR settings (OFFLINE - NO INTERNET REQUIRED)
     paddleocr:
-      lang: en  # en, hi, multilingual
-      use_angle_cls: true
+      use_angle_cls: true  # Detect text orientation (rotated text)
+      lang: en  # English text (also supports: ch, french, german, korean, japan)
       use_gpu: false
+      show_log: false
+      det_db_thresh: 0.2  # Lowered from 0.3 - detect more text boxes
+      det_db_box_thresh: 0.3  # Lowered from 0.5 - more lenient box filtering
+      rec_algorithm: CRNN  # Recognition algorithm
+      det_algorithm: DB  # Detection algorithm
+      # PaddleOCR uses pre-trained models stored locally (~10MB)
+      # Models auto-download on first use and cached
+      
+    # Tesseract settings (OFFLINE - INSTALL REQUIRED)
     tesseract:
-      lang: eng+hin
-      config: --psm 6
-  
-  # Cloud OCR (for "read it" command)
+      lang: eng+hin  # English + Hindi support
+      config: --psm 6  # Page segmentation mode: uniform block of text
+      # Other useful PSM modes:
+      # --psm 3: Fully automatic (default)
+      # --psm 6: Uniform block of text
+      # --psm 11: Sparse text, find as much as possible
+      # Install Tesseract: https://github.com/UB-Mannheim/tesseract/wiki
+      
+  # Cloud OCR for high-accuracy "read this" commands (OPTIONAL)
   cloud:
-    provider: ocr_space  # ocr_space
-    enabled: false  # Enable when API key provided
+    enabled: false  # Disabled - using offline only
+    provider: ocr_space  # ocr_space, google_vision, azure
     language: eng
-  
-  # Text objects to auto-OCR
+    api_key: ""  # Set OCR_SPACE_API_KEY environment variable
+    
+  # Text objects that trigger auto-OCR
   text_objects:
     - book
-    - newspaper
     - sign
     - laptop
     - tv
     - monitor
-    - cell phone
+    - phone
+    - paper
+    - newspaper
+    - card
+    - letter
+    - document
+    
+  confidence: 50  # Lower threshold to accept more text (was 60)
 
-# NLP (Hybrid)
+# NLP Processing
 nlp:
-  mode: hybrid  # hybrid, local, cloud
+  model: en_core_web_sm  # Can upgrade to en_core_web_md or en_core_web_lg for better accuracy
+  confidence_threshold: 0.5  # Lowered from 0.6 - accept more intents
+  use_context: true  # Use conversation context
+  max_history: 5  # Remember last 5 interactions
   
-  # Local NLP
-  local:
-    model: en_core_web_sm  # spaCy model
-    intent_confidence: 0.6
-  
-  # Cloud boost (optional)
-  cloud:
-    enabled: false
-    zero_shot_model: facebook/bart-large-mnli
-    use_hf_inference: true
+  # Consider upgrading to larger model for better accuracy:
+  # en_core_web_md (43MB) - better accuracy
+  # en_core_web_lg (741MB) - best accuracy
+  # Install: python -m spacy download en_core_web_md
 
-# Translation (Hybrid)
+# Translation
 translation:
-  mode: hybrid  # hybrid, online, offline
-  source_lang: hi
-  target_lang: en
-  
-  # Online translation
-  online:
-    primary: google  # google, libretranslate
-    google:
-      enabled: true
-    libretranslate:
-      enabled: false
-      url: https://libretranslate.com
-  
-  # Offline fallback
-  offline:
-    enabled: false
-    model: argostranslate
+  primary: deep_translator  # deep_translator
+  source: auto
+  target: hi
 
 # Memory System
 memory:
-  enabled: true
-  persistence: true
-  db_path: data/memory.db
-  timeline_seconds: 3600  # 1 hour
-  max_entries: 10000
+  database: data/memory.db
+  max_entries: 1000
+  cleanup_days: 30
 
 # Reminder System
 reminders:
-  enabled: true
-  persistence: true
-  db_path: data/reminders.db
-  escalation_enabled: true
+  database: data/reminders.db
+  check_interval: 10  # seconds
   max_repeats: 3
-  repeat_interval_sec: 300  # 5 minutes
+  repeat_interval: 300  # 5 minutes
 
-# Navigation (Experimental)
+# IP Webcam
+ipcam:
+  enabled: true
+  use_audio: true  # Use IP webcam microphone for voice input (if false, uses PC microphone)
+  video_url: http://192.168.1.100:8080/video
+  audio_url: http://192.168.1.100:8080/audio.wav
+  fps: 60  # Reduced FPS to avoid connection issues
+  width: 640 #960
+  height: 480 #640
+  stereo: false
+  buffer_size: 6  # Frame buffer for smoother playback
+
+# Navigation
 navigation:
-  enabled: false  # Enable when dual camera setup ready
-  stereo_depth: true
-  obstacle_distance_threshold_m: 1.0  # Alert when obstacle < 1m
-  guidance_enabled: false  # "Guide me forward" feature
+  enabled: false
+  stereo_baseline: 0.06  # 6cm between cameras
+  focal_length: 700
+  obstacle_threshold: 1.0  # meters
+  grid_size: 50
+
+# System (Optimized for 3GB RAM - use more for better accuracy)
+system:
+  max_ram_mb: 2500  # Use up to 2.5GB, leaving 500MB for system
+  enable_gpu: false
+  log_level: INFO  # Changed to INFO for better debugging
+  log_file: logs/blind_assistant.log
   
-  # Distance estimation
-  depth:
-    method: stereo  # stereo, monocular
-    camera_baseline_m: 0.065  # 6.5cm between cameras
-    focal_length_px: 500  # Camera focal length
-
-# Voice Commands
-voice_commands:
-  wake_word_enabled: false  # No wake word, always listening
-  command_timeout: 10.0  # Seconds
+  # Performance optimizations
+  multiprocessing: true  # Use multiple cores
+  batch_processing: false  # Disabled for real-time responsiveness
+  cache_models: true  # Keep models in memory (uses more RAM but faster)
+  preload_models: true  # Load all models at startup for instant response
+  worker_threads: 2  # Reduced from 4 - balance between speed and CPU usage
   
-  # Command categories
-  categories:
-    - detection  # "What's in front of me?"
-    - memory  # "Where are my keys?"
-    - reminder  # "Remind me to..."
-    - ocr  # "Read it"
-    - navigation  # "Guide me forward"
-    - system  # "Exit", "Mute"
-
-# Privacy Settings
-privacy:
-  cloud_data_retention: false  # Don't store data on cloud
-  local_logs_only: true
-  anonymize_logs: true
-  cache_cleanup_days: 7
-
-# Performance
-performance:
-  async_enabled: true
-  max_threads: 4
-  frame_buffer_size: 10
-  audio_buffer_size: 4096
+  # Model upgrade recommendations for better accuracy:
+  # 1. Vosk: vosk-model-en-us-0.22 (1.8GB) - much better speech recognition
+  # 2. spaCy: en_core_web_md (43MB) - better NLP understanding
+  # 3. YOLO: Keep yolov8n.pt (nano is good balance)
+  # 4. PaddleOCR: Already using, works well
+  
+  # With 3GB RAM you can afford larger models!
+  # Current usage: ~1.5GB, you have 1.5GB free for upgrades
